@@ -1,0 +1,73 @@
+# Licensed to the Apache Software Foundation (ASF) under one
+# or more contributor license agreements.  See the NOTICE file
+# distributed with this work for additional information
+# regarding copyright ownership.  The ASF licenses this file
+# to you under the Apache License, Version 2.0 (the
+# "License"); you may not use this file except in compliance
+# with the License.  You may obtain a copy of the License at
+#
+#   http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing,
+# software distributed under the License is distributed on an
+# "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+# KIND, either express or implied.  See the License for the
+# specific language governing permissions and limitations
+# under the License.
+
+# Builds dist/echarts.js, takes a screenshot of each bar, axis and line test
+# case with the visual test runtime, and sends them to VisualCI, which compares
+# each one with the approved version and shows what changed for review.
+name: VisualCI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  visual:
+    runs-on: ubuntu-latest
+    env:
+      VISUALCI_TOKEN: ${{ secrets.VISUALCI_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0 # VisualCI finds the approved screenshots through the commit's ancestors
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 20.x
+
+      # npm ci also compiles src/ into lib/ (the prepare script), which the build reads
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix test/runTest
+
+      - name: Build
+        run: node build/build.js --type all
+
+      # Ubuntu 24.04 blocks the user namespaces Chrome's sandbox needs
+      - name: Allow Chrome's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Screenshot the test cases
+        run: node test/runTest/visualci.js visualci-out 'bar*' 'axis*' 'line' 'line-*'
+
+      # The VisualCI CLI, checked against the release's checksum (no third-party action)
+      - name: Send the screenshots to VisualCI
+        if: env.VISUALCI_TOKEN != ''
+        run: |
+          curl -fsSLo visualci.tar.gz https://github.com/DocSpring/visualci/releases/download/v0.2.34/visualci-x86_64-unknown-linux-musl.tar.gz
+          echo "0528c8a6805c3b928eca239fcf6df5cdd09ea03ff1dcd659c66ca888dc40e948  visualci.tar.gz" | sha256sum -c
+          tar xzf visualci.tar.gz --strip-components=1 -C "$RUNNER_TEMP" visualci-x86_64-unknown-linux-musl/visualci
+          VISUALCI_BUILD_ID=$("$RUNNER_TEMP/visualci" build create)
+          export VISUALCI_BUILD_ID
+          "$RUNNER_TEMP/visualci" upload visualci-out
+          "$RUNNER_TEMP/visualci" build finalize

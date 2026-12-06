@@ -215,3 +215,6 @@ todo
 *.tgz
 /test/ZEXAMPLE_*
 /build/eslint/eslint-plugin-ec/package-lock.json
+
+# VisualCI screenshots
+/visualci-out
